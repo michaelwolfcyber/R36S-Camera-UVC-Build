@@ -1,0 +1,175 @@
+name: R36S UVC — inspect and build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_kernel:
+        description: "Attempt the upstream BSP kernel build (experimental; no install)"
+        required: true
+        type: boolean
+        default: false
+      build_camera:
+        description: "Attempt cross-build of the camera application (experimental)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r36s-uvc-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    name: Inspect upstream source and target
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Install inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl jq
+
+      - name: Record upstream revisions and inspect files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/therooftopprinz/R36S-Camera.git upstream-camera
+          git clone --depth 1 --branch rg351 https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
+          {
+            echo "Builder commit: $GITHUB_SHA"
+            echo "Camera source commit: $(git -C upstream-camera rev-parse HEAD)"
+            echo "Kernel source commit: $(git -C upstream-kernel rev-parse HEAD)"
+            echo
+            echo "Kernel guide:"
+            sed -n '1,240p' upstream-camera/kernel/README.md
+            echo
+            echo "Camera CMake dependencies:"
+            sed -n '1,240p' upstream-camera/CMakeLists.txt
+            echo
+            echo "UVC configuration fragment:"
+            cat upstream-camera/kernel/uvc.config
+          } | tee source-inspection.txt
+
+      - name: Upload inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: r36s-uvc-source-inspection
+          path: |
+            source-inspection.txt
+            upstream-camera/kernel/README.md
+            upstream-camera/kernel/uvc.config
+            upstream-camera/CMakeLists.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  kernel-experimental:
+    name: Experimental kernel compile (not for installation)
+    if: inputs.build_kernel
+    needs: inspect
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y             bc bison build-essential flex git libelf-dev libncurses-dev             libssl-dev gcc-aarch64-linux-gnu device-tree-compiler dwarves             python3 rsync
+
+      - name: Checkout exact upstream sources
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/therooftopprinz/R36S-Camera.git upstream-camera
+          git clone --depth 1 --branch rg351 https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
+          echo "CAMERA_SHA=$(git -C upstream-camera rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "KERNEL_SHA=$(git -C upstream-kernel rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Configure and compile kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$GITHUB_WORKSPACE/upstream-kernel"
+          OUT="$GITHUB_WORKSPACE/kernel-out"
+          FRAGMENT="$GITHUB_WORKSPACE/upstream-camera/kernel/uvc.config"
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export KCFLAGS="-Wno-error -Wno-address -Wno-misleading-indentation -Wno-stringop-truncation -Wno-stringop-overflow -Wno-address-of-packed-member -Wno-format-truncation -Wno-unused-but-set-variable -Wno-maybe-uninitialized -Wno-attribute-alias -Wno-packed-not-aligned -Wno-restrict -Wno-array-bounds -Wno-dangling-pointer -Wno-unused-variable -Wno-unused-function -Wno-missing-attributes -Wno-uninitialized"
+          export HOSTCFLAGS="-Wno-error -Wno-use-after-free -Wno-dangling-pointer -Wno-address"
+          make -C "$SRC" O="$OUT" clone_defconfig
+          "$SRC/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" "$FRAGMENT"
+          make -C "$SRC" O="$OUT" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make -C "$SRC" O="$OUT" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KCFLAGS="$KCFLAGS" HOSTCFLAGS="$HOSTCFLAGS" -j"$(nproc)" Image modules dtbs
+          mkdir -p package/boot package/modules-root
+          make -C "$SRC" O="$OUT" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- INSTALL_MOD_PATH="$GITHUB_WORKSPACE/package/modules-root" modules_install
+          find package/modules-root/lib/modules -type d \( -name build -o -name source \) -prune -exec rm -rf {} +
+          cp "$OUT/arch/arm64/boot/Image" package/boot/Image
+          cp "$OUT/.config" package/boot/config
+          cp "$OUT/include/config/kernel.release" package/boot/kernel.release
+          tar -C package/modules-root -czf package/modules.tar.gz lib/modules
+          printf 'Camera source: %s\nKernel source: %s\n' "$CAMERA_SHA" "$KERNEL_SHA" > package/SOURCE_REVISIONS.txt
+          tar -czf r36s-uvc-kernel-EXPERIMENTAL-NOT-FOR-INSTALL.tar.gz -C package .
+
+      - name: Upload experimental kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: r36s-uvc-kernel-experimental-not-for-install
+          path: r36s-uvc-kernel-EXPERIMENTAL-NOT-FOR-INSTALL.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  camera-experimental:
+    name: Experimental camera cross-build (not a device package)
+    if: inputs.build_camera
+    needs: inspect
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Install cross-build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y             cmake ninja-build pkg-config git             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu             libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev             libjpeg-dev libavformat-dev libavcodec-dev libavutil-dev             libswresample-dev libasound2-dev
+
+      - name: Checkout camera source
+        run: |
+          git clone --depth 1 https://github.com/therooftopprinz/R36S-Camera.git upstream-camera
+          git -C upstream-camera rev-parse HEAD | tee camera-source-commit.txt
+
+      - name: Report target dependency caveat
+        run: |
+          {
+            echo "This is a generic aarch64 cross-build attempt only."
+            echo "It does not establish compatibility with the handheld's Rockchip MPP, SDL, FFmpeg SONAMEs, or runtime libraries."
+            echo "Upstream requires device-compatible librockchip_mpp and may require R36S_AV_LIBDIR."
+            echo
+            sed -n '1,240p' upstream-camera/CMakeLists.txt
+          } | tee camera-build-notes.txt
+
+      - name: Attempt CMake cross-build
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -x
+          cmake -S upstream-camera -B build             -DCMAKE_BUILD_TYPE=Release             -DCMAKE_SYSTEM_NAME=Linux             -DCMAKE_SYSTEM_PROCESSOR=aarch64             -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc             -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++
+          cmake --build build --parallel 2
+
+      - name: Upload camera build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r36s-camera-cross-build-diagnostics
+          path: |
+            camera-source-commit.txt
+            camera-build-notes.txt
+            build/
+          if-no-files-found: warn
+          retention-days: 7
