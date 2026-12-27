@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 https://github.com/therooftopprinz/R36S-Camera.git upstream-camera
-          git clone --depth 1 --branch rg351 https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
+          git clone --depth 1 --recurse-submodules --shallow-submodules --branch rg351 https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
           {
             echo "Builder commit: $GITHUB_SHA"
             echo "Camera source commit: $(git -C upstream-camera rev-parse HEAD)"
@@ -87,7 +87,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 https://github.com/therooftopprinz/R36S-Camera.git upstream-camera
-          git clone --depth 1 --branch rg351 https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
+          git clone --depth 1 --recurse-submodules --shallow-submodules --branch rg351 https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
           echo "CAMERA_SHA=$(git -C upstream-camera rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "KERNEL_SHA=$(git -C upstream-kernel rev-parse HEAD)" >> "$GITHUB_ENV"
 
