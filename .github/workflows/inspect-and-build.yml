@@ -1,6 +1,9 @@
 name: R36S UVC — inspect and build
 
 on:
+  push:
+    branches:
+      - uvc/arkos-11072025-bsp-check
   workflow_dispatch:
     inputs:
       build_kernel:
@@ -40,7 +43,9 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 https://github.com/therooftopprinz/R36S-Camera.git upstream-camera
-          git clone --depth 1 --recurse-submodules --shallow-submodules --branch rg351 https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
+          git clone https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
+          git -C upstream-kernel checkout cb7ba92e5987c3bd6fe405bdac004c9636bda8f8
+          git -C upstream-kernel submodule update --init --recursive
           {
             echo "Builder commit: $GITHUB_SHA"
             echo "Camera source commit: $(git -C upstream-camera rev-parse HEAD)"
@@ -69,8 +74,8 @@ jobs:
           retention-days: 14
 
   kernel-experimental:
-    name: Experimental kernel compile (not for installation)
-    if: inputs.build_kernel
+    name: AeolusUX-era BSP candidate compile (not for installation)
+    if: github.event_name == 'push' || inputs.build_kernel
     needs: inspect
     runs-on: ubuntu-22.04
     timeout-minutes: 180
@@ -87,7 +92,9 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 https://github.com/therooftopprinz/R36S-Camera.git upstream-camera
-          git clone --depth 1 --recurse-submodules --shallow-submodules --branch rg351 https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
+          git clone https://github.com/lcdyk0517/arkos.bsp.4.4.git upstream-kernel
+          git -C upstream-kernel checkout cb7ba92e5987c3bd6fe405bdac004c9636bda8f8
+          git -C upstream-kernel submodule update --init --recursive
           echo "CAMERA_SHA=$(git -C upstream-camera rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "KERNEL_SHA=$(git -C upstream-kernel rev-parse HEAD)" >> "$GITHUB_ENV"
 
@@ -119,7 +126,7 @@ jobs:
       - name: Upload experimental kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: r36s-uvc-kernel-experimental-not-for-install
+          name: r36s-uvc-kernel-bsp-candidate-not-for-install
           path: r36s-uvc-kernel-EXPERIMENTAL-NOT-FOR-INSTALL.tar.gz
           if-no-files-found: error
           retention-days: 7
