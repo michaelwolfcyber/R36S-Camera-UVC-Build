@@ -222,7 +222,7 @@ jobs:
           set -euo pipefail
           SYSROOT="$GITHUB_WORKSPACE/r36s-sysroot"
           export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
-          export PKG_CONFIG_LIBDIR="$SYSROOT/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$SYSROOT/usr/lib/aarch64-linux-gnu/pkgconfig:$SYSROOT/usr/lib/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
           export PKG_CONFIG_PATH=""
           export CC=aarch64-linux-gnu-gcc
           export CXX=aarch64-linux-gnu-g++
