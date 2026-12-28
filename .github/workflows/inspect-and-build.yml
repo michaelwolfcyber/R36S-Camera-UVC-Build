@@ -133,7 +133,7 @@ jobs:
 
   camera-experimental:
     name: Experimental camera cross-build (not a device package)
-    if: inputs.build_camera
+    if: github.event_name == 'push' || inputs.build_camera
     needs: inspect
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -163,7 +163,6 @@ jobs:
 
       - name: Attempt CMake cross-build
         shell: bash
-        continue-on-error: true
         run: |
           set -x
           cmake -S upstream-camera -B build             -DCMAKE_BUILD_TYPE=Release             -DCMAKE_SYSTEM_NAME=Linux             -DCMAKE_SYSTEM_PROCESSOR=aarch64             -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc             -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++
