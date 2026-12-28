@@ -144,7 +144,40 @@ jobs:
       - name: Install ARM64 cross-build dependencies
         run: |
           set -euo pipefail
+          # Keep the hosted runner's amd64 Ubuntu mirrors amd64-only. Ubuntu
+          # publishes arm64 packages from ports.ubuntu.com, not security.ubuntu.com.
+          sudo python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for p in [Path("/etc/apt/sources.list"), *Path("/etc/apt/sources.list.d").glob("*.sources")]:
+              if not p.exists():
+                  continue
+              s = p.read_text()
+              if p.suffix == ".sources":
+                  blocks = re.split(r"\n\s*\n", s.strip())
+                  for i, block in enumerate(blocks):
+                      if re.search(r"^URIs:.*(?:archive|security)\.ubuntu\.com", block, re.M):
+                          if re.search(r"^Architectures:", block, re.M):
+                              block = re.sub(r"^Architectures:.*$", "Architectures: amd64", block, flags=re.M)
+                          else:
+                              block += "\nArchitectures: amd64"
+                          blocks[i] = block
+                  p.write_text("\n\n".join(blocks) + "\n")
+              else:
+                  lines = []
+                  for line in s.splitlines():
+                      if line.startswith("deb ") and ("archive.ubuntu.com" in line or "security.ubuntu.com" in line) and "[arch=" not in line:
+                          line = line.replace("deb ", "deb [arch=amd64] ", 1)
+                      lines.append(line)
+                  p.write_text("\n".join(lines) + "\n")
+          PY
           sudo dpkg --add-architecture arm64
+          sudo tee /etc/apt/sources.list.d/ubuntu-arm64-ports.list >/dev/null <<'EOF'
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-backports main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
+          EOF
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config git             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu             libsdl2-dev:arm64 libsdl2-ttf-dev:arm64 libsdl2-image-dev:arm64             libjpeg-dev:arm64 libavformat-dev:arm64 libavcodec-dev:arm64             libavutil-dev:arm64 libswresample-dev:arm64 libswscale-dev:arm64             libasound2-dev:arm64 libpulse-dev:arm64
 
